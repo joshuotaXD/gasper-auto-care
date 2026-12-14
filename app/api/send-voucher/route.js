@@ -30,12 +30,12 @@ export async function POST(request) {
 
     console.log("3. HTML del correo renderizado con éxito");
 
-    const recipientEmail = clientEmail || 'gasper@gasperautodetailing.com';
+    const recipientEmail = clientEmail || 'gaspar@gasperautodetailing.com';
 
     // Envío del correo con Resend
     const response = await resend.emails.send({
-      from: 'Gasper Auto Detailing <gasper@gasperautodetailing.com>',
-      to: [recipientEmail, 'gasper@gasperautodetailing.com'],
+      from: 'Gasper Auto Detailing <gaspar@gasperautodetailing.com>',
+      to: [recipientEmail, 'gaspar@gasperautodetailing.com'],
       subject: 'Booking Confirmation - Gasper Auto Detailing',
       html: emailHtml,
     });
