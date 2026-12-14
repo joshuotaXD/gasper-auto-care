@@ -58,7 +58,7 @@ export default function VoucherEmail({
           {/* Tarjeta de Servicio */}
           <Section style={serviceCard}>
             <Heading style={serviceTitle}>{selectedService}</Heading>
-            <Text style={servicePrice}>$ {total}</Text>
+            <Text style={servicePrice}>{total === 'Quote by message' ? total : `$ ${total}`}</Text>
 
             <hr style={divider} />
 

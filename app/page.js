@@ -11,25 +11,12 @@ import { Resend } from 'resend';
 import { createClient } from '@supabase/supabase-js';
 import { useRouter } from 'next/navigation';
 
-const DEFAULT_SEASONAL_PROMOTION = {
-  title: 'Complete Detail',
-  currentPrice: '$180',
-  previousPrice: '$230',
-  vehicle: 'Sedan only',
-  features: [
-    'Deep vacuuming',
-    'Dashboard and panels cleaning',
-    'Exterior wash',
-    'Tires, rims, and fender wells cleaning',
-    'FREE anti-fog glass treatment',
-  ],
-};
-
 const mapSeasonalPromotion = (row) => ({
+  id: row.id,
   title: row.title,
-  currentPrice: row.current_price,
+  currentPrice: row.current_price || '',
   previousPrice: row.previous_price || '',
-  vehicle: row.vehicle,
+  vehicle: row.vehicle || '',
   features: row.features || [],
   isActive: row.is_active,
   endsAt: row.ends_at,
@@ -65,22 +52,26 @@ useEffect(() => {
 }, []);
 const [paymentMethod, setPaymentMethod] = useState('Zelle');
 const [isPaymentDropdownOpen, setIsPaymentDropdownOpen] = useState(false);
-const [ceramicYears, setCeramicYears] = useState(2); // Por defecto en 2 años
+const [ceramicYears, setCeramicYears] = useState(1);
 const [clientName, setClientName] = useState("");
 const [clientContact, setClientContact] = useState(""); // Teléfono o Email
 const [clientAddress, setClientAddress] = useState("");
 const [showNewPassword, setShowNewPassword] = useState(false);
 const [email, setEmail] = useState('');
 const [user, setUser] = useState(null);
-const [seasonalPromotion, setSeasonalPromotion] = useState(null);
-const [seasonalPromotionLoaded, setSeasonalPromotionLoaded] = useState(false);
+const [seasonalPromotions, setSeasonalPromotions] = useState([]);
+const [seasonalPromotionsLoaded, setSeasonalPromotionsLoaded] = useState(false);
 const [seasonalPromotionError, setSeasonalPromotionError] = useState('');
 const [promotionEditorOpen, setPromotionEditorOpen] = useState(false);
+const [editingPromotionId, setEditingPromotionId] = useState(null);
 const [promotionSaving, setPromotionSaving] = useState(false);
 const [promotionForm, setPromotionForm] = useState({
-  ...DEFAULT_SEASONAL_PROMOTION,
+  title: '',
+  currentPrice: '',
+  previousPrice: '',
+  vehicle: '',
   endsAt: '',
-  featuresText: DEFAULT_SEASONAL_PROMOTION.features.join('\n'),
+  featuresText: '',
 });
 const [promotionNow, setPromotionNow] = useState(Date.now());
 const ADMIN_EMAILS = ['gasper@gasperautodetailing.com']; // Pon aquí el correo real del dueño
@@ -250,18 +241,17 @@ const handleVerifyAndReset = async (e) => {
         const { data, error } = await supabase
           .from('seasonal_promotions')
           .select('id, title, current_price, previous_price, vehicle, features, is_active, ends_at')
-          .eq('id', 1)
-          .maybeSingle();
+          .order('id', { ascending: true });
 
         if (error) throw error;
         if (!isMounted) return;
 
-        setSeasonalPromotion(data ? mapSeasonalPromotion(data) : null);
-        setSeasonalPromotionLoaded(true);
+        setSeasonalPromotions((data || []).map(mapSeasonalPromotion));
+        setSeasonalPromotionsLoaded(true);
       } catch (error) {
         if (!isMounted) return;
         setSeasonalPromotionError(`Could not load the promotion: ${error.message}`);
-        setSeasonalPromotionLoaded(true);
+        setSeasonalPromotionsLoaded(true);
       }
     };
 
@@ -272,10 +262,10 @@ const handleVerifyAndReset = async (e) => {
   }, []);
 
   useEffect(() => {
-    if (!seasonalPromotion?.endsAt) return undefined;
+    if (!seasonalPromotions.some((promotion) => promotion.endsAt)) return undefined;
     const timer = setInterval(() => setPromotionNow(Date.now()), 1000);
     return () => clearInterval(timer);
-  }, [seasonalPromotion?.endsAt]);
+  }, [seasonalPromotions]);
 
 // Cargar la dirección actual al iniciar sesión
 useEffect(() => {
@@ -342,23 +332,23 @@ const handleUpdateProfileAddress = async () => {
 };
 
 const getCeramicPrice = (vehicle, years) => {
-  let basePrice = 800;
+  let basePrice = 400;
   switch (vehicle) {
-    case 'Coupe/Sedan': basePrice = 800; break;
-    case 'Compact SUV': basePrice = 950; break;
-    case 'Mid-Sized SUV': basePrice = 1100; break;
-    case 'Large SUV/Truck': basePrice = 1300; break;
-    case 'Trucks, Suburbans, Minivans': basePrice = 1500; break;
-    case 'Motorcycle': basePrice = 500; break;
-    case 'RVs': basePrice = 1600; break;
-    default: basePrice = 800;
+    case 'Coupe/Sedan': basePrice = 400; break;
+    case 'Compact SUV': basePrice = 500; break;
+    case 'Large SUV/Truck': basePrice = 600; break;
+    default: basePrice = 400;
   }
   
-  // Si elige más de 2 años, se incrementa $100 por cada año extra sobre la base de 2 años
-  const extraYears = Math.max(0, years - 2);
+  const extraYears = Math.max(0, years - 1);
   const finalPrice = basePrice + (extraYears * 100);
   
   return `$${finalPrice}`;
+};
+
+const requiresMessageQuote = (service) => {
+  const serviceLower = service?.toLowerCase() || '';
+  return serviceLower.includes('engine') || serviceLower.includes('headlight');
 };
 
 const calculateTotalPrice = (service, vehicle, years, paymentMethod) => {
@@ -369,9 +359,6 @@ const calculateTotalPrice = (service, vehicle, years, paymentMethod) => {
   const isCeramic = serviceLower.includes('ceramic');
   const isStandard = serviceLower.includes('standard') || serviceLower.includes('standard wash');
   const isPolish = serviceLower.includes('polish') || serviceLower.includes('wax') || serviceLower.includes('polishing');
-  const isEngine = serviceLower.includes('engine');
-  const isHeadlight = serviceLower.includes('headlight');
-
   if (isDeepCleaning) {
     switch (vehicle) {
       case 'Coupe/Sedan': basePrice = 220; break;
@@ -385,16 +372,12 @@ const calculateTotalPrice = (service, vehicle, years, paymentMethod) => {
     }
   } else if (isCeramic) {
     switch (vehicle) {
-      case 'Coupe/Sedan': basePrice = 800; break;
-      case 'Compact SUV': basePrice = 950; break;
-      case 'Mid-Sized SUV': basePrice = 1100; break;
-      case 'Large SUV/Truck': basePrice = 1300; break;
-      case 'Trucks, Suburbans, Minivans': basePrice = 1500; break;
-      case 'Motorcycle': basePrice = 500; break;
-      case 'RVs': basePrice = 1600; break;
-      default: basePrice = 800;
+      case 'Coupe/Sedan': basePrice = 400; break;
+      case 'Compact SUV': basePrice = 500; break;
+      case 'Large SUV/Truck': basePrice = 600; break;
+      default: basePrice = 400;
     }
-    const extraYears = Math.max(0, years - 2);
+    const extraYears = Math.max(0, years - 1);
     basePrice += (extraYears * 100);
   } else if (isStandard) {
     switch (vehicle) {
@@ -409,19 +392,11 @@ const calculateTotalPrice = (service, vehicle, years, paymentMethod) => {
     }
   } else if (isPolish) {
     switch (vehicle) {
-      case 'Motorcycle': basePrice = 250; break;
-      case 'Coupe/Sedan': basePrice = 490; break;
-      case 'Compact SUV': basePrice = 600; break;
-      case 'Mid-Sized SUV': basePrice = 600; break;
-      case 'Large SUV/Truck': basePrice = 750; break;
-      case 'Trucks, Suburbans, Minivans': basePrice = 850; break;
-      case 'RVs': basePrice = 980; break;
-      default: basePrice = 490;
+      case 'Coupe/Sedan': basePrice = 150; break;
+      case 'Compact SUV': basePrice = 200; break;
+      case 'Large SUV/Truck': basePrice = 250; break;
+      default: basePrice = 150;
     }
-  } else if (isEngine) {
-    basePrice = 60;
-  } else if (isHeadlight) {
-    basePrice = 90;
   }
 
   const isCard = paymentMethod?.toLowerCase().includes('card');
@@ -451,7 +426,9 @@ const handleConfirmBooking = async (e) => {
     paymentMethod: paymentMethod,
     selectedDate: selectedDate,
     selectedTime: selectedTime,
-    total: calculateTotalPrice(selectedServiceToQuote, vehicleType, ceramicYears, paymentMethod).total
+    total: requiresMessageQuote(selectedServiceToQuote)
+      ? 'Quote by message'
+      : calculateTotalPrice(selectedServiceToQuote, vehicleType, ceramicYears, paymentMethod).total
   };
 
   // Esto llama a la API que creamos en el archivo route.js
@@ -800,18 +777,22 @@ const handleForgotPassword = async (e) => {
 
   const handleQuoteClick = (serviceTitle) => {
     setSelectedServiceToQuote(serviceTitle);
+    const serviceTitleLower = serviceTitle.toLowerCase();
+    if (serviceTitleLower.includes('ceramic') || serviceTitleLower.includes('wash & wax')) {
+      setVehicleType('Coupe/Sedan');
+    }
     setActiveSection('cotizar');
   };
 
-  const openPromotionEditor = () => {
-    const promotion = seasonalPromotion || DEFAULT_SEASONAL_PROMOTION;
+  const openPromotionEditor = (promotion = null) => {
+    setEditingPromotionId(promotion?.id ?? null);
     setPromotionForm({
-      title: promotion.title,
-      currentPrice: promotion.currentPrice,
-      previousPrice: promotion.previousPrice || '',
-      vehicle: promotion.vehicle,
-      featuresText: promotion.features.join('\n'),
-      endsAt: toDateTimeLocal(promotion.endsAt),
+      title: promotion?.title || '',
+      currentPrice: promotion?.currentPrice || '',
+      previousPrice: promotion?.previousPrice || '',
+      vehicle: promotion?.vehicle || '',
+      featuresText: promotion?.features.join('\n') || '',
+      endsAt: toDateTimeLocal(promotion?.endsAt),
     });
     setSeasonalPromotionError('');
     setPromotionEditorOpen(true);
@@ -821,8 +802,8 @@ const handleForgotPassword = async (e) => {
     event.preventDefault();
     const features = promotionForm.featuresText.split(/\r?\n/).map((feature) => feature.trim()).filter(Boolean);
 
-    if (!promotionForm.title.trim() || !promotionForm.currentPrice.trim() || !promotionForm.vehicle.trim() || !features.length) {
-      setSeasonalPromotionError('Complete el título, precio, vehículo y al menos un detalle.');
+    if (!promotionForm.title.trim() || !features.length) {
+      setSeasonalPromotionError('Enter a promotion title and at least one detail.');
       return;
     }
 
@@ -830,7 +811,7 @@ const handleForgotPassword = async (e) => {
     if (promotionForm.endsAt) {
       const expiry = new Date(promotionForm.endsAt);
       if (Number.isNaN(expiry.getTime()) || expiry.getTime() <= Date.now()) {
-        setSeasonalPromotionError('La fecha y hora de vencimiento debe ser futura.');
+        setSeasonalPromotionError('The end date and time must be in the future.');
         return;
       }
       endsAt = expiry.toISOString();
@@ -839,24 +820,31 @@ const handleForgotPassword = async (e) => {
     setPromotionSaving(true);
     setSeasonalPromotionError('');
     try {
-      const { data, error } = await supabase
-        .from('seasonal_promotions')
-        .upsert({
-          id: 1,
-          title: promotionForm.title.trim(),
-          current_price: promotionForm.currentPrice.trim(),
-          previous_price: promotionForm.previousPrice.trim() || null,
-          vehicle: promotionForm.vehicle.trim(),
-          features,
-          is_active: seasonalPromotion?.isActive ?? true,
-          ends_at: endsAt,
-        }, { onConflict: 'id' })
+      const promotionData = {
+        title: promotionForm.title.trim(),
+        current_price: promotionForm.currentPrice.trim() || null,
+        previous_price: promotionForm.previousPrice.trim() || null,
+        vehicle: promotionForm.vehicle.trim() || null,
+        features,
+        is_active: seasonalPromotions.find((promotion) => promotion.id === editingPromotionId)?.isActive ?? true,
+        ends_at: endsAt,
+      };
+      let request = supabase.from('seasonal_promotions');
+      request = editingPromotionId === null
+        ? request.insert(promotionData)
+        : request.update(promotionData).eq('id', editingPromotionId);
+      const { data, error } = await request
         .select('id, title, current_price, previous_price, vehicle, features, is_active, ends_at')
         .single();
 
       if (error) throw error;
-      setSeasonalPromotion(mapSeasonalPromotion(data));
+      const savedPromotion = mapSeasonalPromotion(data);
+      setSeasonalPromotions((promotions) => [
+        ...promotions.filter((promotion) => promotion.id !== savedPromotion.id),
+        savedPromotion,
+      ].sort((a, b) => a.id - b.id));
       setPromotionEditorOpen(false);
+      setEditingPromotionId(null);
     } catch (error) {
       setSeasonalPromotionError(`Could not save the promotion: ${error.message}`);
     } finally {
@@ -864,20 +852,22 @@ const handleForgotPassword = async (e) => {
     }
   };
 
-  const toggleSeasonalPromotion = async () => {
-    if (!seasonalPromotion) return;
+  const toggleSeasonalPromotion = async (promotion) => {
     setPromotionSaving(true);
     setSeasonalPromotionError('');
     try {
       const { data, error } = await supabase
         .from('seasonal_promotions')
-        .update({ is_active: !seasonalPromotion.isActive })
-        .eq('id', 1)
+        .update({ is_active: !promotion.isActive })
+        .eq('id', promotion.id)
         .select('id, title, current_price, previous_price, vehicle, features, is_active, ends_at')
         .single();
 
       if (error) throw error;
-      setSeasonalPromotion(mapSeasonalPromotion(data));
+      const updatedPromotion = mapSeasonalPromotion(data);
+      setSeasonalPromotions((promotions) => promotions.map((item) =>
+        item.id === updatedPromotion.id ? updatedPromotion : item
+      ));
     } catch (error) {
       setSeasonalPromotionError(`Could not update the promotion: ${error.message}`);
     } finally {
@@ -885,19 +875,22 @@ const handleForgotPassword = async (e) => {
     }
   };
 
-  const deleteSeasonalPromotion = async () => {
-    if (!seasonalPromotion || !window.confirm('Remove this promotion from the website?')) return;
+  const deleteSeasonalPromotion = async (promotion) => {
+    if (!window.confirm(`Remove "${promotion.title}" from the website?`)) return;
     setPromotionSaving(true);
     setSeasonalPromotionError('');
     try {
       const { error } = await supabase
         .from('seasonal_promotions')
         .delete()
-        .eq('id', 1);
+        .eq('id', promotion.id);
 
       if (error) throw error;
-      setSeasonalPromotion(null);
-      setPromotionEditorOpen(false);
+      setSeasonalPromotions((promotions) => promotions.filter((item) => item.id !== promotion.id));
+      if (editingPromotionId === promotion.id) {
+        setPromotionEditorOpen(false);
+        setEditingPromotionId(null);
+      }
     } catch (error) {
       setSeasonalPromotionError(`Could not remove the promotion: ${error.message}`);
     } finally {
@@ -905,32 +898,27 @@ const handleForgotPassword = async (e) => {
     }
   };
 
-  const promotionExpiresAt = seasonalPromotion?.endsAt ? new Date(seasonalPromotion.endsAt).getTime() : null;
-  const promotionTimeLeft = promotionExpiresAt === null ? null : Math.max(0, promotionExpiresAt - promotionNow);
-  const isPromotionVisible = seasonalPromotion?.isActive
-    && (promotionExpiresAt === null || promotionExpiresAt > promotionNow);
-  const promotionCountdown = promotionTimeLeft === null ? '' : (() => {
+  const getPromotionExpiresAt = (promotion) => promotion.endsAt ? new Date(promotion.endsAt).getTime() : null;
+  const isPromotionVisible = (promotion) => {
+    const expiresAt = getPromotionExpiresAt(promotion);
+    return promotion.isActive && (expiresAt === null || expiresAt > promotionNow);
+  };
+  const getPromotionCountdown = (promotion) => {
+    const expiresAt = getPromotionExpiresAt(promotion);
+    if (expiresAt === null) return '';
+    const promotionTimeLeft = Math.max(0, expiresAt - promotionNow);
     const days = Math.floor(promotionTimeLeft / 86400000);
     const hours = Math.floor((promotionTimeLeft % 86400000) / 3600000);
     const minutes = Math.floor((promotionTimeLeft % 3600000) / 60000);
     const seconds = Math.floor((promotionTimeLeft % 60000) / 1000);
     return `${days ? `${days}d ` : ''}${hours}h ${minutes}m ${seconds}s`;
-  })();
+  };
 
   const servicesList = [
     {
       id: 'engine',
       title: 'Engine Wash',
-      vehiclePrices: [
-        { vehicle: 'Motorcycle', price: '$60' },
-        { vehicle: 'Sedan', price: '$60' },
-        { vehicle: 'Small SUV', price: '$60' },
-        { vehicle: 'Mid-Sized SUV', price: '$60' },
-        { vehicle: 'Large SUV', price: '$60' },
-        { vehicle: 'XL SUV', price: '$60' },
-        { vehicle: 'Truck', price: '$60' },
-        { vehicle: 'Minivan', price: '$60' },
-      ],
+      price: 'Quote by message',
       time: '40 min',
       details: [
         'We protect the delicate parts of the water engine by covering them.',
@@ -941,16 +929,7 @@ const handleForgotPassword = async (e) => {
     {
       id: 'headlight',
       title: 'Headlight Restoration',
-      vehiclePrices: [
-        { vehicle: 'Motorcycle', price: '$90' },
-        { vehicle: 'Sedan', price: '$90' },
-        { vehicle: 'Small SUV', price: '$90' },
-        { vehicle: 'Mid-Sized SUV', price: '$90' },
-        { vehicle: 'Large SUV', price: '$90' },
-        { vehicle: 'XL SUV', price: '$90' },
-        { vehicle: 'Truck', price: '$90' },
-        { vehicle: 'Minivan', price: '$90' },
-      ],
+      price: 'Quote by message',
       time: '60 min',
       details: [
         '1. Assessment and preparation: Deep cleaning of the headlight to remove dirt and grease, while the surrounding paintwork is protected with special tape to prevent damage to the bodywork.',
@@ -1005,22 +984,15 @@ const handleForgotPassword = async (e) => {
     },
     {
       id: 'polishing',
-      title: 'Polishing and Waxing',
+      title: 'Wash & Wax',
       vehiclePrices: [
-        { vehicle: 'Motorcycle', price: '$250' },
-        { vehicle: 'Coupe/Sedan', price: '$490' },
-        { vehicle: 'Compact SUV', price: '$600' },
-        { vehicle: 'Mid-Sized SUV', price: '$600' },
-        { vehicle: 'Large SUV/Truck', price: '$750' },
-        { vehicle: 'Truck/Suburban/Minivan', price: '$850' },
-        { vehicle: 'RV', price: '$980' },
+        { vehicle: 'Small Car', price: '$150' },
+        { vehicle: 'Small SUV', price: '$200' },
+        { vehicle: 'Pickup / Large SUV', price: '$250' },
       ],
-      time: '300-540 min',
+      time: 'Varies by vehicle',
       details: [
-        'Designed to restore a showroom shine when paint looks dull, scratched, and lifeless by removing sun damage, wash-induced micro-scratches, and oxidation, leaving a protected, mirror-like finish.',
-        'What does POLISHING do?: Focuses on correction by removing surface scratches, swirl marks, dull and sun-damaged paint, water spots, mineral deposits, and dried bird droppings.',
-        'What does WAXING do?: Seals and protects the finish to provide a deep, mirror-like shine, protection against sun, dust, and rain, silky-smooth paint that repels water, and longer-lasting cleanliness.',
-        'The result is vibrant color, intense shine, and months of protection.'
+        'Exterior wash and wax to clean the vehicle, enhance its shine, and add a layer of paint protection.',
       ],
       borderColor: 'border-purple-400/40',
     },
@@ -1028,21 +1000,17 @@ const handleForgotPassword = async (e) => {
       id: 'ceramic',
       title: 'Ceramic Coating 💎🚗',
       vehiclePrices: [
-        { vehicle: 'Motorcycle', price: '$500' },
-        { vehicle: 'Coupe/Sedan', price: '$800' },
-        { vehicle: 'Compact SUV', price: '$950' },
-        { vehicle: 'Mid-Sized SUV', price: '$1,100' },
-        { vehicle: 'Large SUV/Truck', price: '$1,300' },
-        { vehicle: 'Truck/Suburban/Minivan', price: '$1,500' },
-        { vehicle: 'RV', price: '$1,600' },
+        { vehicle: 'Small Car', price: '$400' },
+        { vehicle: 'Small SUV', price: '$500' },
+        { vehicle: 'Double-Cab Pickup / Large SUV', price: '$600' },
       ],
-      pricingNote: 'Prices shown are for 2 years of protection. Add $100 for each additional year.',
+      pricingNote: 'Prices shown are for 1 year of protection. Add $100 for each additional year.',
       time: '300-600 min',
       details: [
         'Ultimate protection for your paintwork that creates a hard, glossy layer protecting your car for months against the sun, rain, dust, and minor scratches.',
         'Delivers an intense, mirror-like shine with extreme protection against sun and water, keeping your car cleaner for longer through a hydrophobic effect where water simply slides off.',
         'It\'s not wax; it\'s professional, long-lasting protection that includes polishing and waxing.',
-        'The price may vary depending on the durability period (3 years or 5 years).'
+        'Prices are based on 1 year of protection; each additional year adds $100.'
       ],
       borderColor: 'border-amber-400/40',
     },
@@ -1053,7 +1021,7 @@ const handleForgotPassword = async (e) => {
       <main className="min-h-screen bg-[#0F0F11] text-white">
         
         {/* HEADER AND NAVIGATION */}
-      <header className="sticky top-0 z-50 bg-[#111318]/90 backdrop-blur-md border-b border-zinc-800 px-3 sm:px-6 py-3 flex flex-wrap md:flex-nowrap items-center justify-between gap-3 shadow-xl">
+      <header className="sticky top-0 z-50 bg-[#111318]/90 backdrop-blur-md border-b border-zinc-800 px-3 sm:px-6 py-3 flex flex-wrap lg:flex-nowrap items-center justify-between gap-3 shadow-xl">
           <div 
             className="flex items-center gap-3 cursor-pointer group" 
             onClick={() => { setActiveSection('inicio'); setMainView('servicios'); }}
@@ -1134,6 +1102,16 @@ const handleForgotPassword = async (e) => {
       )}
 
       <div className="flex items-center gap-2 sm:gap-3 flex-wrap justify-end">
+        <a
+          href="https://wa.me/16154292253"
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label="Contact us on WhatsApp at 615-429-2253"
+          className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-xs font-bold text-emerald-300 transition hover:border-emerald-400 hover:bg-emerald-500/20 sm:text-sm"
+        >
+          <span>💬</span>
+          <span>615-429-2253</span>
+        </a>
         {user ? (
           <div className="flex items-center gap-3">
             <button
@@ -1565,11 +1543,11 @@ const handleForgotPassword = async (e) => {
       </div>
     </div>
 
-    {/* Selector de Años (De 2 a 10 años) */}
+    {/* Selector de años de protección */}
     <div>
       <label className="block text-xs font-medium text-zinc-300 mb-2">Select Duration (Years):</label>
       <div className="flex flex-wrap gap-2">
-        {[2, 3, 4, 5, 6, 7, 8, 9, 10].map((year) => (
+        {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((year) => (
           <button
             key={year}
             type="button"
@@ -1616,13 +1594,18 @@ const handleForgotPassword = async (e) => {
           <div className="absolute top-full left-0 right-0 mt-2 bg-[#16181d] border border-zinc-700 rounded-xl overflow-hidden shadow-2xl z-20">
          {vehicleOptions
     .filter((option) => {
+  const serviceLower = selectedServiceToQuote?.toLowerCase() || '';
+  const hasThreePriceTiers = serviceLower.includes('ceramic') || serviceLower.includes('wash & wax');
+  if (hasThreePriceTiers) {
+    return ['Coupe/Sedan', 'Compact SUV', 'Large SUV/Truck'].includes(option.label);
+  }
+
   // Si la opción es la moto, validamos si se permite
   if (option.label === 'Motorcycle') {
-    const isCeramic = selectedServiceToQuote?.toLowerCase().includes('ceramic');
     const allowedServicesForMoto = ['standard wash', 'deep cleaning', 'polishing and waxing'];
     
     // Se muestra si es Ceramic o si está en la lista de permitidos
-    return isCeramic || allowedServicesForMoto.some(s => selectedServiceToQuote?.toLowerCase().includes(s));
+    return allowedServicesForMoto.some(s => serviceLower.includes(s));
   }
   return true;
 })
@@ -1927,32 +1910,41 @@ onChange={(e) => setClientContact(e.target.value)}
 </div>
 
 {/* Resumen de Estimación de Precio y Taxes */}
-<div className="mb-6 p-4 bg-zinc-900/80 border border-zinc-700/80 rounded-xl space-y-2 text-sm">
-  <div className="flex justify-between text-zinc-400">
-    <span>Service Subtotal:</span>
-    <span className="text-white font-semibold">${calculateTotalPrice(selectedServiceToQuote, vehicleType, ceramicYears, paymentMethod).subtotal}</span>
-  </div>
-
-  {calculateTotalPrice(selectedServiceToQuote, vehicleType, ceramicYears, paymentMethod).hasTax && (
-    <div className="flex justify-between text-zinc-400 text-xs">
-      <span>Estimated Tax (9.75%):</span>
-      <span>+${calculateTotalPrice(selectedServiceToQuote, vehicleType, ceramicYears, paymentMethod).tax}</span>
+{requiresMessageQuote(selectedServiceToQuote) ? (
+  <div className="mb-6 rounded-xl border border-zinc-700/80 bg-zinc-900/80 p-4 text-sm">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <span className="text-zinc-400">Service price:</span>
+      <span className="font-bold text-cyan-400">Quote by message</span>
     </div>
-  )}
-
-  <div className="pt-2 border-t border-zinc-800 flex justify-between items-center font-bold text-white">
-    <span>Estimated Total:</span>
-    <span className="text-cyan-400 text-lg">
-      ${calculateTotalPrice(selectedServiceToQuote, vehicleType, ceramicYears, paymentMethod).total} USD
-    </span>
   </div>
+) : (
+  <div className="mb-6 p-4 bg-zinc-900/80 border border-zinc-700/80 rounded-xl space-y-2 text-sm">
+    <div className="flex justify-between text-zinc-400">
+      <span>Service Subtotal:</span>
+      <span className="text-white font-semibold">${calculateTotalPrice(selectedServiceToQuote, vehicleType, ceramicYears, paymentMethod).subtotal}</span>
+    </div>
 
-  <p className="text-[11px] text-zinc-500 text-right">
-    {calculateTotalPrice(selectedServiceToQuote, vehicleType, ceramicYears, paymentMethod).hasTax
-      ? 'Tax applied for Card payment.'
-      : 'No taxes applied for Cash/Zelle/Venmo.'}
-  </p>
-</div>
+    {calculateTotalPrice(selectedServiceToQuote, vehicleType, ceramicYears, paymentMethod).hasTax && (
+      <div className="flex justify-between text-zinc-400 text-xs">
+        <span>Estimated Tax (9.75%):</span>
+        <span>+${calculateTotalPrice(selectedServiceToQuote, vehicleType, ceramicYears, paymentMethod).tax}</span>
+      </div>
+    )}
+
+    <div className="pt-2 border-t border-zinc-800 flex justify-between items-center font-bold text-white">
+      <span>Estimated Total:</span>
+      <span className="text-cyan-400 text-lg">
+        ${calculateTotalPrice(selectedServiceToQuote, vehicleType, ceramicYears, paymentMethod).total} USD
+      </span>
+    </div>
+
+    <p className="text-[11px] text-zinc-500 text-right">
+      {calculateTotalPrice(selectedServiceToQuote, vehicleType, ceramicYears, paymentMethod).hasTax
+        ? 'Tax applied for Card payment.'
+        : 'No taxes applied for Cash/Zelle/Venmo.'}
+    </p>
+  </div>
+)}
 
       
 
@@ -2096,61 +2088,30 @@ onChange={(e) => setClientContact(e.target.value)}
 
             
 
-            
-
             {mainView === 'servicios' ? (
-              <section id="services-section" className="px-6 py-20 max-w-3xl mx-auto scroll-mt-20">
+              <>
+              <section id="promotions-section" className="px-6 py-16 max-w-3xl mx-auto scroll-mt-20">
                 <div className="text-center mb-10">
-                  <h2 className="text-3xl font-bold tracking-tight text-white">Services</h2>
+                  <h2 className="text-3xl font-bold tracking-tight text-white">Promotions</h2>
                 </div>
 
                 
 
-                {isAdmin && seasonalPromotionLoaded && (
+                {isAdmin && seasonalPromotionsLoaded && (
                   <div className="mb-6 rounded-2xl border border-amber-400/30 bg-[#16181d] p-4 sm:p-5">
                     <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                       <div>
-                        <h3 className="font-bold text-amber-300">Seasonal promotion controls</h3>
-                        <p className="mt-1 text-xs text-zinc-400">
-                          {!seasonalPromotion
-                            ? 'No promotion is configured.'
-                            : !seasonalPromotion.isActive
-                              ? 'Promotion is disabled.'
-                              : promotionExpiresAt !== null && promotionExpiresAt <= promotionNow
-                                ? 'Promotion has expired.'
-                                : 'Promotion is active.'}
-                        </p>
+                        <h3 className="font-bold text-amber-300">Manage Promotions</h3>
+                        <p className="mt-1 text-xs text-zinc-400">Add, edit, publish, or remove promotions.</p>
                       </div>
-                      <div className="flex flex-wrap gap-2">
-                        <button
-                          type="button"
-                          onClick={openPromotionEditor}
-                          disabled={promotionSaving}
-                          className="rounded-lg bg-amber-400 px-3 py-2 text-xs font-bold text-black transition hover:bg-amber-300 disabled:opacity-50"
-                        >
-                          {seasonalPromotion ? 'Edit promotion' : 'Add promotion'}
-                        </button>
-                        {seasonalPromotion && (
-                          <>
-                            <button
-                              type="button"
-                              onClick={toggleSeasonalPromotion}
-                              disabled={promotionSaving}
-                              className="rounded-lg border border-zinc-700 px-3 py-2 text-xs font-semibold text-zinc-200 transition hover:bg-zinc-800 disabled:opacity-50"
-                            >
-                              {seasonalPromotion.isActive ? 'Disable' : 'Enable'}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={deleteSeasonalPromotion}
-                              disabled={promotionSaving}
-                              className="rounded-lg border border-red-500/40 px-3 py-2 text-xs font-semibold text-red-300 transition hover:bg-red-500/10 disabled:opacity-50"
-                            >
-                              Remove
-                            </button>
-                          </>
-                        )}
-                      </div>
+                      <button
+                        type="button"
+                        onClick={() => openPromotionEditor()}
+                        disabled={promotionSaving}
+                        className="rounded-lg bg-amber-400 px-3 py-2 text-xs font-bold text-black transition hover:bg-amber-300 disabled:opacity-50"
+                      >
+                        Add promotion
+                      </button>
                     </div>
 
                     {seasonalPromotionError && (
@@ -2158,6 +2119,57 @@ onChange={(e) => setClientContact(e.target.value)}
                         {seasonalPromotionError}
                       </p>
                     )}
+
+                    <div className="mt-4 space-y-2">
+                      {seasonalPromotions.length === 0 && (
+                        <p className="rounded-lg border border-zinc-800 bg-zinc-900/60 p-3 text-sm text-zinc-400">
+                          No promotions have been added yet.
+                        </p>
+                      )}
+                      {seasonalPromotions.map((promotion) => {
+                        const expiresAt = getPromotionExpiresAt(promotion);
+                        const status = !promotion.isActive
+                          ? 'Disabled'
+                          : expiresAt !== null && expiresAt <= promotionNow
+                            ? 'Expired'
+                            : 'Active';
+
+                        return (
+                          <div key={promotion.id} className="flex flex-col gap-3 rounded-xl border border-zinc-800 bg-zinc-900/60 p-3 sm:flex-row sm:items-center sm:justify-between">
+                            <div>
+                              <p className="text-sm font-semibold text-white">{promotion.title}</p>
+                              <p className="mt-0.5 text-xs text-zinc-500">{status}</p>
+                            </div>
+                            <div className="flex flex-wrap gap-2">
+                              <button
+                                type="button"
+                                onClick={() => openPromotionEditor(promotion)}
+                                disabled={promotionSaving}
+                                className="rounded-lg border border-zinc-700 px-3 py-2 text-xs font-semibold text-zinc-200 transition hover:bg-zinc-800 disabled:opacity-50"
+                              >
+                                Edit
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => toggleSeasonalPromotion(promotion)}
+                                disabled={promotionSaving}
+                                className="rounded-lg border border-zinc-700 px-3 py-2 text-xs font-semibold text-zinc-200 transition hover:bg-zinc-800 disabled:opacity-50"
+                              >
+                                {promotion.isActive ? 'Disable' : 'Enable'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => deleteSeasonalPromotion(promotion)}
+                                disabled={promotionSaving}
+                                className="rounded-lg border border-red-500/40 px-3 py-2 text-xs font-semibold text-red-300 transition hover:bg-red-500/10 disabled:opacity-50"
+                              >
+                                Remove
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
 
                     {promotionEditorOpen && (
                       <form onSubmit={saveSeasonalPromotion} className="mt-4 grid grid-cols-1 gap-3 border-t border-zinc-800 pt-4 sm:grid-cols-2">
@@ -2171,20 +2183,11 @@ onChange={(e) => setClientContact(e.target.value)}
                           />
                         </label>
                         <label className="text-xs font-medium text-zinc-300">
-                          Vehicle
+                          Offer / price (optional)
                           <input
-                            required
-                            value={promotionForm.vehicle}
-                            onChange={(event) => setPromotionForm((form) => ({ ...form, vehicle: event.target.value }))}
-                            className="mt-1 w-full rounded-lg border border-zinc-700 bg-[#0F0F11] px-3 py-2 text-sm text-white"
-                          />
-                        </label>
-                        <label className="text-xs font-medium text-zinc-300">
-                          Current price
-                          <input
-                            required
                             value={promotionForm.currentPrice}
                             onChange={(event) => setPromotionForm((form) => ({ ...form, currentPrice: event.target.value }))}
+                            placeholder="$180 or $50 OFF the 3rd car"
                             className="mt-1 w-full rounded-lg border border-zinc-700 bg-[#0F0F11] px-3 py-2 text-sm text-white"
                           />
                         </label>
@@ -2196,11 +2199,19 @@ onChange={(e) => setClientContact(e.target.value)}
                             className="mt-1 w-full rounded-lg border border-zinc-700 bg-[#0F0F11] px-3 py-2 text-sm text-white"
                           />
                         </label>
+                        <label className="text-xs font-medium text-zinc-300">
+                          Vehicle / eligibility (optional)
+                          <input
+                            value={promotionForm.vehicle}
+                            onChange={(event) => setPromotionForm((form) => ({ ...form, vehicle: event.target.value }))}
+                            className="mt-1 w-full rounded-lg border border-zinc-700 bg-[#0F0F11] px-3 py-2 text-sm text-white"
+                          />
+                        </label>
                         <label className="text-xs font-medium text-zinc-300 sm:col-span-2">
                           Promotion details (one per line)
                           <textarea
                             required
-                            rows={4}
+                            rows={5}
                             value={promotionForm.featuresText}
                             onChange={(event) => setPromotionForm((form) => ({ ...form, featuresText: event.target.value }))}
                             className="mt-1 w-full rounded-lg border border-zinc-700 bg-[#0F0F11] px-3 py-2 text-sm text-white"
@@ -2214,7 +2225,7 @@ onChange={(e) => setClientContact(e.target.value)}
                             onChange={(event) => setPromotionForm((form) => ({ ...form, endsAt: event.target.value }))}
                             className="mt-1 block w-full rounded-lg border border-zinc-700 bg-[#0F0F11] px-3 py-2 text-sm text-white sm:w-auto"
                           />
-                          <span className="mt-1 block text-zinc-500">The promotion disappears automatically when it expires.</span>
+                          <span className="mt-1 block text-zinc-500">Leave blank for no countdown. The promotion hides automatically after its end date.</span>
                         </label>
                         <div className="flex flex-wrap gap-2 sm:col-span-2">
                           <button
@@ -2222,11 +2233,14 @@ onChange={(e) => setClientContact(e.target.value)}
                             disabled={promotionSaving}
                             className="rounded-lg bg-cyan-500 px-4 py-2 text-sm font-bold text-black transition hover:bg-cyan-400 disabled:opacity-50"
                           >
-                            {promotionSaving ? 'Saving...' : 'Save promotion'}
+                            {promotionSaving ? 'Saving...' : editingPromotionId === null ? 'Add promotion' : 'Save changes'}
                           </button>
                           <button
                             type="button"
-                            onClick={() => setPromotionEditorOpen(false)}
+                            onClick={() => {
+                              setPromotionEditorOpen(false);
+                              setEditingPromotionId(null);
+                            }}
                             disabled={promotionSaving}
                             className="rounded-lg border border-zinc-700 px-4 py-2 text-sm font-semibold text-zinc-300 transition hover:bg-zinc-800 disabled:opacity-50"
                           >
@@ -2238,41 +2252,54 @@ onChange={(e) => setClientContact(e.target.value)}
                   </div>
                 )}
 
-                {seasonalPromotionLoaded && isPromotionVisible && (
-                  <article className="mb-6 rounded-2xl border-2 border-amber-400/50 bg-gradient-to-br from-amber-500/10 via-[#16181d] to-[#16181d] p-5 shadow-lg shadow-amber-500/5 sm:p-6">
-                    <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-                      <div className="min-w-0">
-                        <span className="inline-flex rounded-full border border-amber-400/40 bg-amber-400/10 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-amber-300">
-                          Seasonal Promotion
-                        </span>
-                        <h3 className="mt-3 text-xl font-bold text-white">{seasonalPromotion.title}</h3>
-                      </div>
-                      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-cyan-300">
-                        <span className="text-2xl font-extrabold">{seasonalPromotion.currentPrice}</span>
-                        {seasonalPromotion.previousPrice && (
-                          <span className="text-sm text-zinc-400">
-                            <span className="mr-1">Was</span>
-                            <span className="line-through">{seasonalPromotion.previousPrice}</span>
-                          </span>
+                {seasonalPromotionsLoaded && (
+                  <div className="space-y-4">
+                    {seasonalPromotions.filter(isPromotionVisible).map((promotion) => (
+                      <article key={promotion.id} className="rounded-2xl border-2 border-amber-400/50 bg-gradient-to-br from-amber-500/10 via-[#16181d] to-[#16181d] p-5 shadow-lg shadow-amber-500/5 sm:p-6">
+                        <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+                          <div className="min-w-0">
+                            <span className="inline-flex rounded-full border border-amber-400/40 bg-amber-400/10 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-amber-300">
+                              Promotion
+                            </span>
+                            <h3 className="mt-3 text-xl font-bold text-white">{promotion.title}</h3>
+                          </div>
+                          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-cyan-300">
+                            {promotion.currentPrice && <span className="text-2xl font-extrabold">{promotion.currentPrice}</span>}
+                            {promotion.previousPrice && (
+                              <span className="text-sm text-zinc-400">
+                                <span className="mr-1">Was</span>
+                                <span className="line-through">{promotion.previousPrice}</span>
+                              </span>
+                            )}
+                            {promotion.vehicle && (
+                              <span className="text-sm font-semibold text-amber-300">· {promotion.vehicle}</span>
+                            )}
+                          </div>
+                        </div>
+                        <ul className="mt-4 grid grid-cols-1 gap-2 text-sm text-zinc-300 sm:grid-cols-2">
+                          {promotion.features.map((feature, index) => (
+                            <li key={`${promotion.id}-${index}`} className="flex items-start gap-2">
+                              <span className="shrink-0 text-cyan-400">✓</span>
+                              <span>{feature}</span>
+                            </li>
+                          ))}
+                        </ul>
+                        {promotion.endsAt && (
+                          <p className="mt-4 border-t border-amber-400/20 pt-3 text-xs font-semibold text-amber-300">
+                            Offer ends in {getPromotionCountdown(promotion)}
+                          </p>
                         )}
-                        <span className="text-sm font-semibold text-amber-300">· {seasonalPromotion.vehicle}</span>
-                      </div>
-                    </div>
-                    <ul className="mt-4 grid grid-cols-1 gap-2 text-sm text-zinc-300 sm:grid-cols-2">
-                      {seasonalPromotion.features.map((feature) => (
-                        <li key={feature} className="flex items-start gap-2">
-                          <span className="shrink-0 text-cyan-400">✓</span>
-                          <span>{feature}</span>
-                        </li>
-                      ))}
-                    </ul>
-                    {seasonalPromotion.endsAt && (
-                      <p className="mt-4 border-t border-amber-400/20 pt-3 text-xs font-semibold text-amber-300">
-                        Offer ends in {promotionCountdown}
-                      </p>
-                    )}
-                  </article>
+                      </article>
+                    ))}
+                  </div>
                 )}
+
+              </section>
+
+              <section id="services-section" className="px-6 py-20 max-w-3xl mx-auto scroll-mt-20">
+                <div className="text-center mb-10">
+                  <h2 className="text-3xl font-bold tracking-tight text-white">Services</h2>
+                </div>
 
                 <div className="space-y-4">
                   {servicesList.map((service) => (
@@ -2482,6 +2509,7 @@ onChange={(e) => setClientContact(e.target.value)}
 
               
               
+              </>
 
               
               
@@ -2638,7 +2666,23 @@ onChange={(e) => setClientContact(e.target.value)}
 
                   <div className="mt-8 grid grid-cols-1 md:grid-cols-2 gap-4 text-left bg-zinc-900/60 p-5 rounded-2xl border border-zinc-800">
                     <p className="text-sm text-zinc-300">📞 <strong className="text-white">Phone:</strong> +1 (615) 429-2253</p>
-                    <p className="text-sm text-zinc-300">📧 <strong className="text-white">Email:</strong> gasper@gasperdetailing.com</p>
+                    <p className="text-sm text-zinc-300">📧 <strong className="text-white">Email:</strong> gaspar@gasperautodetailing.com</p>
+                  </div>
+
+                  <div className="mt-4 grid grid-cols-1 gap-4 rounded-2xl border border-zinc-800 bg-zinc-900/60 p-5 text-left sm:grid-cols-2">
+                    <div>
+                      <h3 className="text-sm font-bold text-white">Mobile service area</h3>
+                      <p className="mt-2 text-sm leading-relaxed text-zinc-300">
+                        Nashville and surrounding areas: Antioch, Smyrna, La Vergne, Murfreesboro, Brentwood, Franklin, Mount Juliet, and Hermitage.
+                      </p>
+                    </div>
+                    <div>
+                      <h3 className="text-sm font-bold text-white">Business hours</h3>
+                      <p className="mt-2 text-sm leading-relaxed text-zinc-300">
+                        Monday–Saturday: 7 a.m.–3 p.m.<br />
+                        Sunday: 7 a.m.–12 p.m.
+                      </p>
+                    </div>
                   </div>
                 </div>
               </section>
