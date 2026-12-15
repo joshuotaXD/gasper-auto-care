@@ -26,11 +26,10 @@ insert into public.seasonal_promotions (
 )
 select
   'Christmas Promo',
-  '$50 OFF the 3rd car',
-  'Cars only',
+  null,
+  null,
   array[
-    'Detail 2 cars the same day at regular price.',
-    'Get $50 OFF the 3rd car (friend or family).',
+    'Detail 2 cars the same day at regular price and get $50 OFF the 3rd car (friend or family).',
     'Same day, same visit.',
     'Motorcycles excluded.',
     'Cannot be combined with the $180 sedan promotion.'

@@ -2201,7 +2201,7 @@ onChange={(e) => setClientContact(e.target.value)}
                           <input
                             value={promotionForm.currentPrice}
                             onChange={(event) => setPromotionForm((form) => ({ ...form, currentPrice: event.target.value }))}
-                            placeholder="$180 or $50 OFF the 3rd car"
+                            placeholder="$50 OFF the 3rd car"
                             className="mt-1 w-full rounded-lg border border-zinc-700 bg-[#0F0F11] px-3 py-2 text-sm text-white"
                           />
                         </label>
