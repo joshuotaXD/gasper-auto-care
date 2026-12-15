@@ -332,17 +332,33 @@ const handleUpdateProfileAddress = async () => {
 };
 
 const getCeramicPrice = (vehicle, years) => {
-  let basePrice = 400;
-  switch (vehicle) {
-    case 'Coupe/Sedan': basePrice = 400; break;
-    case 'Compact SUV': basePrice = 500; break;
-    case 'Large SUV/Truck': basePrice = 600; break;
-    default: basePrice = 400;
+  const oneYearPrices = {
+    'Motorcycle': 400,
+    'Coupe/Sedan': 400,
+    'Compact SUV': 500,
+    'Mid-Sized SUV': 600,
+    'Large SUV/Truck': 600,
+    'Trucks, Suburbans, Minivans': 600,
+    'RVs': 600,
+  };
+  const twoYearPrices = {
+    'Motorcycle': 500,
+    'Coupe/Sedan': 800,
+    'Compact SUV': 950,
+    'Mid-Sized SUV': 1100,
+    'Large SUV/Truck': 1300,
+    'Trucks, Suburbans, Minivans': 1500,
+    'RVs': 1600,
+  };
+
+  let finalPrice = oneYearPrices[vehicle] || 400;
+  if (years === 2) {
+    finalPrice = twoYearPrices[vehicle] || 800;
+  } else if (years > 2) {
+    const twoYearPrice = twoYearPrices[vehicle] || 800;
+    finalPrice = twoYearPrice + ((years - 2) * 100);
   }
-  
-  const extraYears = Math.max(0, years - 1);
-  const finalPrice = basePrice + (extraYears * 100);
-  
+
   return `$${finalPrice}`;
 };
 
@@ -371,14 +387,7 @@ const calculateTotalPrice = (service, vehicle, years, paymentMethod) => {
       default: basePrice = 220;
     }
   } else if (isCeramic) {
-    switch (vehicle) {
-      case 'Coupe/Sedan': basePrice = 400; break;
-      case 'Compact SUV': basePrice = 500; break;
-      case 'Large SUV/Truck': basePrice = 600; break;
-      default: basePrice = 400;
-    }
-    const extraYears = Math.max(0, years - 1);
-    basePrice += (extraYears * 100);
+    basePrice = Number(getCeramicPrice(vehicle, years).replace('$', ''));
   } else if (isStandard) {
     switch (vehicle) {
       case 'Motorcycle': basePrice = 35; break;
@@ -1000,17 +1009,19 @@ const handleForgotPassword = async (e) => {
       id: 'ceramic',
       title: 'Ceramic Coating 💎🚗',
       vehiclePrices: [
-        { vehicle: 'Small Car', price: '$400' },
-        { vehicle: 'Small SUV', price: '$500' },
-        { vehicle: 'Double-Cab Pickup / Large SUV', price: '$600' },
+        { vehicle: 'Motorcycle', price: '1 yr $400 · 2 yr $500' },
+        { vehicle: 'Coupe/Sedan', price: '1 yr $400 · 2 yr $800' },
+        { vehicle: 'Compact SUV', price: '1 yr $500 · 2 yr $950' },
+        { vehicle: 'Mid-Sized SUV', price: '1 yr $600 · 2 yr $1,100' },
+        { vehicle: 'Large SUV/Truck', price: '1 yr $600 · 2 yr $1,300' },
+        { vehicle: 'Truck/Suburban/Minivan', price: '1 yr $600 · 2 yr $1,500' },
+        { vehicle: 'RV', price: '1 yr $600 · 2 yr $1,600' },
       ],
-      pricingNote: 'Prices shown are for 1 year of protection. Add $100 for each additional year.',
       time: '300-600 min',
       details: [
         'Ultimate protection for your paintwork that creates a hard, glossy layer protecting your car for months against the sun, rain, dust, and minor scratches.',
         'Delivers an intense, mirror-like shine with extreme protection against sun and water, keeping your car cleaner for longer through a hydrophobic effect where water simply slides off.',
         'It\'s not wax; it\'s professional, long-lasting protection that includes polishing and waxing.',
-        'Prices are based on 1 year of protection; each additional year adds $100.'
       ],
       borderColor: 'border-amber-400/40',
     },
@@ -1596,7 +1607,10 @@ const handleForgotPassword = async (e) => {
     .filter((option) => {
   const serviceLower = selectedServiceToQuote?.toLowerCase() || '';
   const hasThreePriceTiers = serviceLower.includes('ceramic') || serviceLower.includes('wash & wax');
-  if (hasThreePriceTiers) {
+   if (serviceLower.includes('ceramic')) {
+     return true;
+   }
+   if (hasThreePriceTiers) {
     return ['Coupe/Sedan', 'Compact SUV', 'Large SUV/Truck'].includes(option.label);
   }
 
